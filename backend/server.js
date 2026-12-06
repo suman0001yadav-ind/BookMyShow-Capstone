@@ -26,28 +26,54 @@ const httpServer = createServer(app);
 
 const PORT = process.env.PORT || 5000;
 
-// Support multiple frontend URLs during deployment
+// =====================================
+// ALLOWED FRONTEND ORIGINS
+// =====================================
+
 const CLIENT_ORIGINS = (
   process.env.CLIENT_ORIGINS ||
   process.env.CLIENT_ORIGIN ||
   "http://localhost:5173"
 )
   .split(",")
-  .map((url) => url.trim())
+  .map((url) => url.trim().replace(/\/$/, ""))
   .filter(Boolean);
 
-// Shared CORS configuration
+console.log("Configured Frontend Origins:", CLIENT_ORIGINS);
+
+// =====================================
+// CORS CONFIGURATION
+// =====================================
+
 const corsOptions = {
   origin: (origin, callback) => {
-    // Allow requests without an Origin header (e.g. server-side tools)
+    // Allow requests without Origin header
     if (!origin || CLIENT_ORIGINS.includes(origin)) {
       return callback(null, true);
     }
 
+    console.log("Blocked CORS Origin:", origin);
+
     return callback(new Error("Not allowed by CORS"));
   },
-  methods: ["GET", "POST", "PUT", "PATCH", "DELETE"],
+
+  methods: [
+    "GET",
+    "POST",
+    "PUT",
+    "PATCH",
+    "DELETE",
+    "OPTIONS",
+  ],
+
+  allowedHeaders: [
+    "Content-Type",
+    "Authorization",
+  ],
+
   credentials: true,
+
+  optionsSuccessStatus: 204,
 };
 
 // =====================================
@@ -74,6 +100,7 @@ io.on("connection", (socket) => {
 
 bookingEmitter.on("seatsUpdated", (data) => {
   console.log("Seats Updated Event:", data);
+
   io.emit("seatsUpdated", data);
 });
 
@@ -82,6 +109,8 @@ bookingEmitter.on("seatsUpdated", (data) => {
 // =====================================
 
 app.use(helmet());
+
+// CORS middleware handles preflight OPTIONS requests
 app.use(cors(corsOptions));
 
 app.use(express.json());
@@ -97,6 +126,7 @@ const limiter = rateLimit({
   limit: 100,
   standardHeaders: "draft-8",
   legacyHeaders: false,
+
   message: {
     success: false,
     message: "Too many requests. Please try again later.",
@@ -150,6 +180,26 @@ app.use((req, res) => {
   res.status(404).json({
     success: false,
     message: "API route not found",
+  });
+});
+
+// =====================================
+// ERROR HANDLER
+// =====================================
+
+app.use((err, req, res, next) => {
+  console.error("Server Error:", err.message);
+
+  if (err.message === "Not allowed by CORS") {
+    return res.status(403).json({
+      success: false,
+      message: "CORS blocked this request.",
+    });
+  }
+
+  res.status(500).json({
+    success: false,
+    message: "Internal Server Error",
   });
 });
 
